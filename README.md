@@ -1,228 +1,149 @@
-# Android Studio Installer for Termux (aarch64)
+# Android Studio for Termux (aarch64)
 
-**This is the main installer:** [`install_Android_Studio.sh`](install_Android_Studio.sh) — sets up Android Studio to run natively on aarch64 Termux (no proot/chroot required).
+Android Studio ships only as an x86_64 Linux build, so the stock tarball cannot run
+on an aarch64 phone. This installer converts it in place:
 
-Auto-detects the latest Android Studio version, downloads and installs it with dependencies, and configures the environment.
+- swaps the bundled x86_64 JetBrains Runtime for the matching aarch64 build
+- copies the aarch64 native binaries from an IntelliJ Community build
+- points every ELF at Termux's glibc runtime instead of the Android loader
 
-## Prerequisites
+The result runs natively inside Termux:X11. No proot, no chroot.
 
-- Termux (F-Droid version recommended)
-- Storage permission: `termux-setup-storage`
-- At least 4 GB free space
+## Requirements
 
-## Installation
+- aarch64 (arm64) device. The script exits on anything else.
+- Termux from F-Droid.
+- The Termux:X11 app. The script installs the `termux-x11-nightly` package; the
+  app itself is a separate APK.
+- About 7 GB free: 4 GB for the install plus 3 GB of downloads.
+- A network connection.
+
+## Install
 
 ```bash
 git clone https://github.com/GeneralKaos666/androidstudio-for-termux
 cd androidstudio-for-termux
-chmod +x install_Android_Studio.sh
 ./install_Android_Studio.sh
 ```
 
-## What the script does
+The script downloads about 3 GB (Android Studio 1.5 GB, aarch64 JBR 244 MB,
+IntelliJ Community 1.1 GB) and installs to `$PREFIX/opt/android-studio`. Re-running
+it is safe: an up-to-date install is left alone, and an install that was never
+converted is repaired in place.
 
-1. Updates packages and installs dependencies (`x11-repo`, `termux-x11-nightly`, `XFCE4`, `openjdk-21`, plus the Termux glibc runtime `glibc-repo`/`glibc-runner` and `patchelf`)
-2. Auto-detects the latest Android Studio version from Google's developer site (falls back to hardcoded version)
-3. Skips the download if the installed version already matches — but if an existing install was never converted (still x86_64), it repairs it in place
-4. Downloads and extracts Android Studio, excluding the x86_64 JBR and native libraries
-5. Converts the install to aarch64:
-   - swaps the bundled x86_64 JetBrains Runtime for the matching **aarch64 JBR** (version read from `jbr/release`)
-   - merges aarch64 native binaries (`fsnotifier`, `restarter`, `lib/jna`, `lib/native`, `lib/pty4j`) from an **IntelliJ Community aarch64** build — exact companion version if JetBrains still publishes it, otherwise the newest published aarch64 build (JetBrains dropped Linux-aarch64 Community releases after the 2025.2 line; these natives are version-independent so a neighbouring build works)
-   - patches `amd64` → `aarch64` in the launcher scripts and `product-info.json`, and disables the x86_64 `bin/studio` ELF
-   - re-points every ELF's interpreter/RUNPATH to Termux's **glibc runtime** (`$PREFIX/glibc`)
-   - clears the bionic `LD_PRELOAD`/`LD_LIBRARY_PATH` at the top of `bin/studio.sh` (see [Troubleshooting](#troubleshooting))
-6. Configures `JAVA_HOME` (→ the aarch64 JBR) and `PATH` in the user's shell RC file (with duplicate guards)
-7. Creates a Termux-X11 desktop launcher wired to the `studio-termux` wrapper
+## Launch
 
-## Usage
+Open the Termux:X11 app, then:
 
-1. Start Termux X11: `termux-x11 :0 &`
-2. Start XFCE4: `xfce4-session &`
-3. Launch Android Studio:
-   - Desktop icon: double-click `AndroidStudio.desktop`
-   - Terminal: `studio-termux` (if path sourced) or:
-     ```
-     /data/data/com.termux/files/usr/opt/android-studio/bin/studio-termux
-     ```
+```bash
+termux-x11 :0 &
+xfce4-session &          # optional, for a desktop
+studio-termux
+```
 
-### Why `studio-termux`?
+The installer adds `$PREFIX/opt/android-studio/bin` to `PATH` in your shell rc
+file. In the shell you installed from, run `source ~/.zshrc` (or `~/.bashrc`)
+first, or open a new session.
 
-The aarch64 JetBrains Runtime is glibc-linked and runs through Termux's glibc
-runtime. The `studio-termux` wrapper sets `DISPLAY` (defaults to `:0`, the
-Termux:X11 default), clears `LD_PRELOAD` and `LD_LIBRARY_PATH` (which would
-otherwise make bionic/glibc executables crash), then execs `studio.sh`.
+Inside XFCE you can also double-click `~/Desktop/AndroidStudio.desktop`.
 
-`bin/studio.sh` also clears both variables itself, so launching it directly —
-or from an IDE/desktop entry — works without the wrapper.
+## First run
 
-`JAVA_HOME` is set to `<install>/android-studio/jbr` — the aarch64 JBR, not
-Termux's system OpenJDK.
+1. Choose **Custom** setup.
+2. Uncheck **Android Virtual Device (AVD)**. Emulators need KVM, which Android
+   does not provide; use a physical device over ADB instead.
+3. Ignore the warnings about missing emulator components.
 
-### Post-install: Setup Wizard
+The setup wizard installs the SDK to `~/Android/Sdk`.
 
-1. Choose **"Custom"** install type
-2. **Uncheck** "Android Virtual Device (AVD)" — the emulator won't work on aarch64 Termux; use a physical device instead
-3. Ignore warnings about missing Emulator components
+## Gradle
 
-### Gradle Configuration
+Point aapt2 at the aarch64 build-tools binary in your project's `gradle.properties`:
 
-Add to your project's `gradle.properties`:
 ```ini
-android.aapt2FromMavenOverride=${ANDROID_HOME}/build-tools/36.1.0/aapt2
-```
-The SDK path is auto-resolved from `ANDROID_HOME` (set to `~/Android/Sdk`).
-
-## Updating
-
-Re-run the script — it auto-detects the latest version and skips the download, env var setup, and desktop entry if everything is already up to date. If an existing install is already the latest version but was never aarch64-converted (e.g. from a pre-fix copy of the script), re-running converts it in place without re-downloading Android Studio.
-
-## Uninstall
-
-```bash
-rm -rf /data/data/com.termux/files/usr/opt/android-studio
-rm -rf ~/Android/Sdk
-rm ~/Desktop/AndroidStudio.desktop
-# Remove JAVA_HOME and PATH additions from ~/.zshrc or ~/.bashrc
+android.aapt2FromMavenOverride=/data/data/com.termux/files/home/Android/Sdk/build-tools/36.1.0/aapt2
 ```
 
-## Troubleshooting
+Match `36.1.0` to the build-tools version you installed in the SDK Manager.
 
-### `libc.so: invalid ELF header` (or `error while loading shared libraries`)
-
-Termux exports bionic libraries to every shell:
-
-```bash
-LD_PRELOAD=/data/data/com.termux/files/usr/lib/libtermux-exec-ld-preload.so
-LD_LIBRARY_PATH=/data/data/com.termux/files/usr/lib
-```
-
-Those are Android/bionic objects linked against the bare name `libc.so`. Under
-the glibc loader that name resolves to `$PREFIX/glibc/lib/libc.so`, which is not
-an ELF but a GNU ld **linker script** (plain text). Any glibc process started
-with those variables set therefore fails — even Termux's own binaries:
-
-```bash
-$PREFIX/glibc/bin/ls                                       # libc.so: invalid ELF header
-env -u LD_PRELOAD -u LD_LIBRARY_PATH $PREFIX/glibc/bin/ls  # works
-```
-
-The installer clears both variables in `bin/studio.sh` and `bin/studio-termux`,
-so the IDE is unaffected. Keep them cleared for anything else on the glibc side,
-for example Gradle from a plain Termux shell:
+Running Gradle from a plain Termux shell also needs the glibc variables cleared:
 
 ```bash
 env -u LD_PRELOAD -u LD_LIBRARY_PATH ./gradlew assembleDebug
 ```
 
+## Update
+
+Re-run `./install_Android_Studio.sh`. It detects the latest Android Studio version,
+reuses a cached or installed archive instead of downloading again, and skips the
+conversion when the install is already aarch64.
+
+## Uninstall
+
+```bash
+rm -rf $PREFIX/opt/android-studio
+rm -rf ~/.cache/androidstudio-installer
+rm -rf ~/Android/Sdk
+rm -f ~/Desktop/AndroidStudio.desktop
+```
+
+Then delete the `JAVA_HOME` and `PATH` lines the installer added to `~/.zshrc`,
+`~/.bashrc`, or `~/.profile`.
+
+## Troubleshooting
+
+### `libc.so: invalid ELF header`
+
+Termux sets `LD_PRELOAD` and `LD_LIBRARY_PATH` for every shell, pointing at bionic
+(Android) libraries. Those libraries request the name `libc.so`, and under the
+glibc loader that name resolves to `$PREFIX/glibc/lib/libc.so`, a GNU ld linker
+script rather than an ELF file. Any glibc process started with those variables set
+fails, including Termux's own:
+
+```bash
+$PREFIX/glibc/bin/ls                                       # fails
+env -u LD_PRELOAD -u LD_LIBRARY_PATH $PREFIX/glibc/bin/ls  # works
+```
+
+`studio.sh` and `studio-termux` clear both variables themselves, so the IDE is not
+affected. Clear them for anything else on the glibc side, including Gradle (see
+[Gradle](#gradle)).
+
 ### `Can't connect to X11 window server using ':0'`
 
-Termux:X11 is not running. Open the Termux:X11 app, then:
+Termux:X11 is not running. Open the Termux:X11 app, then start the server:
 
 ```bash
 termux-x11 :0 &
-xfce4-session &
 ```
+
+### The install fails partway
+
+Run the script again. Downloads are cached in `~/.cache/androidstudio-installer`,
+so a retry resumes instead of starting over. If it still fails, open an issue with
+the last screen of output.
+
+## How it works
+
+- The Android Studio archive is extracted without `jbr`, `lib/jna`, `lib/native`,
+  and `lib/pty4j`, because those payloads are x86_64.
+- The aarch64 JBR is fetched from the JetBrains CDN using the version recorded in
+  the bundled `jbr/release`.
+- The aarch64 natives (`fsnotifier`, `restarter`, `lib/jna`, `lib/native`,
+  `lib/pty4j`) come from an IntelliJ Community aarch64 build: the exact companion
+  version when JetBrains still publishes it, otherwise the newest published one.
+  JetBrains stopped shipping Linux-aarch64 Community builds after the 2025.2 line,
+  and these natives do not depend on the IDE version.
+- `amd64` is rewritten to `aarch64` in `bin/*.sh` and `product-info.json`, and the
+  x86_64 `bin/studio` ELF is renamed to `studio.do_not_use`.
+- `patchelf` re-points each ELF's interpreter and RUNPATH at `$PREFIX/glibc`.
+- `studio-termux` sets `DISPLAY`, clears `LD_PRELOAD`/`LD_LIBRARY_PATH`, and calls
+  `studio.sh`; `studio.sh` clears the same variables for direct launches.
+
+## Reference
+
+Running the IDE in a proot/chroot container instead: [docs/proot-reference.md](docs/proot-reference.md).
 
 ## License
 
-MIT License — see [LICENSE](LICENSE) for details.
-
----
-
-## Reference: Running Android Studio in a Linux Container (proot/chroot)
-
-The following is a translation of [lfdevs's blog post](https://blog.lfdevs.com/posts/run-android-studio-on-android/) (published 2025-03-18). It covers an **alternative approach** — running Android Studio inside a Linux container (proot/chroot) on Termux, with manual tool patching. This is the approach that inspired parts of the automated script above.
-
-### Overview
-
-Generally, deploying a Linux container via Android Termux to run native arm64 apps works out of the box with few issues. However, Android Studio — built on the IntelliJ IDEA Community Edition — only has a Linux x86 release, not a Linux arm64 one. Most of its components are Java-based though, so we can make it work in a Linux arm64 container by modifying some files and configuration. Apart from the XML layout previewer and the emulator, everything else should work fine.
-
-*The Linux container environment in this article is based on Qualcomm Snapdragon platforms with hardware acceleration, but in theory it works with both Proot and Chroot containers, regardless of whether GPU acceleration is enabled.*
-
-### Installation Steps
-
-1. **Install prerequisites:**
-
-   ```bash
-   sudo apt update && sudo apt upgrade -y
-   sudo apt install wget ark -y
-   ```
-
-2. **Download Android Studio, SDK, NDK, and JBR:**
-
-   ```bash
-   cd ~/Downloads
-   wget https://redirector.gvt1.com/edgedl/android/studio/ide-zips/2024.2.2.15/android-studio-2024.2.2.15-linux.tar.gz
-   wget https://github.com/lzhiyong/android-sdk-tools/releases/download/34.0.3/android-sdk-tools-static-aarch64.zip
-   wget https://github.com/lzhiyong/termux-ndk/releases/download/android-ndk/android-ndk-r27b-aarch64.zip
-   wget https://cache-redirector.jetbrains.com/intellij-jbr/jbr_jcef-21.0.5-linux-aarch64-b750.29.tar.gz
-   ```
-
-3. **Extract Android Studio:**
-
-   ```bash
-   mkdir ~/Android
-   tar -zxvf ./android-studio-*-linux.tar.gz -C ~/Android/
-   ```
-
-4. **Replace JBR with arm64 version:**
-
-   ```bash
-   tar -zxvf ./jbr_jcef-*-linux-aarch64-*.tar.gz
-   cp -f ./jbr_jcef-*-linux-aarch64-* ~/Android/android-studio/jbr/
-   ```
-
-5. **Set environment variables** in `~/.profile`:
-
-   ```bash
-   export ANDROID_HOME=$HOME/Android/Sdk
-   export ANDROID_USER_HOME=$HOME/.android
-   export ANDROID_EMULATOR_HOME=$ANDROID_USER_HOME
-   export ANDROID_AVD_HOME=$ANDROID_EMULATOR_HOME/avd/
-   export PATH=$PATH:$ANDROID_HOME/tools:$ANDROID_HOME/tools/bin:$ANDROID_HOME/platform-tools
-   ```
-
-   ```bash
-   source ~/.profile
-   ```
-
-6. **Launch Android Studio:**
-
-   ```bash
-   ~/Android/android-studio/bin/studio.sh
-   ```
-
-### SDK & NDK Configuration
-
-1. In the setup wizard, choose **"Custom"** and **uncheck** "Android Virtual Device (AVD)".
-2. Use an emulator stub patch (`emulator-ultracompact.zip` — see [Stack Overflow answer](https://stackoverflow.com/a/77020732/31562594)) to prevent AVD-related errors. Extract the `emulator` directory into `~/Android/Sdk/`.
-3. Extract `platform-tools` from `android-sdk-tools-static-aarch64.zip` (v34.0.3 recommended) into `~/Android/Sdk/`.
-4. In SDK Manager, install desired Build-Tools and NDK versions. Then replace the x86 `build-tools` and `ndk` binaries with the arm64 versions from lzhiyong's builds.
-5. Add to `gradle.properties`:
-
-   ```ini
-   sdk.dir=/home/<your_username>/Android/Sdk
-   ndk.dir=/home/<your_username>/Android/Sdk/ndk/27.1.12297006
-   android.aapt2FromMavenOverride=/home/<your_username>/Android/Sdk/build-tools/<patched_version>/aapt2
-   ```
-
-### Running & Debugging Apps
-
-- Use **Wireless Debugging** (Android 11+) in Developer Options.
-- Open the pairing dialog, keep it open, then use `adb pair 127.0.0.1:<pairing_port>` from the Linux container.
-- After pairing, connect with `adb connect 127.0.0.1:<wireless_debugging_port>`.
-- If `adb pair` gives `unknown command`, you likely have a system `adb` < v30. Purge it: `sudo apt purge adb -y`.
-- Building, debugging, and packaging APKs follows standard PC tutorials.
-
-### Known Limitations
-
-- **No XML layout previewer** — uses SKIA rendering that requires GPU features unavailable in containers.
-- **No emulator** — AVD requires KVM, which is unavailable on Android. Use a physical device via USB/wireless ADB.
-
-### Related Resources
-
-- [android-sdk-tools (lzhiyong)](https://github.com/lzhiyong/android-sdk-tools) — precompiled aarch64 SDK tools
-- [termux-ndk (lzhiyong)](https://github.com/lzhiyong/termux-ndk) — precompiled aarch64 NDK
-- [Android Studio Archive](https://developer.android.google.cn/studio/archive)
-- [JetBrainsRuntime](https://github.com/JetBrains/JetBrainsRuntime)
-
+MIT, see [LICENSE](LICENSE).

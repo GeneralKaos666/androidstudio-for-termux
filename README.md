@@ -30,6 +30,7 @@ chmod +x install_Android_Studio.sh
    - merges aarch64 native binaries (`fsnotifier`, `restarter`, `lib/jna`, `lib/native`, `lib/pty4j`) from an **IntelliJ Community aarch64** build — exact companion version if JetBrains still publishes it, otherwise the newest published aarch64 build (JetBrains dropped Linux-aarch64 Community releases after the 2025.2 line; these natives are version-independent so a neighbouring build works)
    - patches `amd64` → `aarch64` in the launcher scripts and `product-info.json`, and disables the x86_64 `bin/studio` ELF
    - re-points every ELF's interpreter/RUNPATH to Termux's **glibc runtime** (`$PREFIX/glibc`)
+   - clears the bionic `LD_PRELOAD`/`LD_LIBRARY_PATH` at the top of `bin/studio.sh` (see [Troubleshooting](#troubleshooting))
 6. Configures `JAVA_HOME` (→ the aarch64 JBR) and `PATH` in the user's shell RC file (with duplicate guards)
 7. Creates a Termux-X11 desktop launcher wired to the `studio-termux` wrapper
 
@@ -50,6 +51,9 @@ The aarch64 JetBrains Runtime is glibc-linked and runs through Termux's glibc
 runtime. The `studio-termux` wrapper sets `DISPLAY` (defaults to `:0`, the
 Termux:X11 default), clears `LD_PRELOAD` and `LD_LIBRARY_PATH` (which would
 otherwise make bionic/glibc executables crash), then execs `studio.sh`.
+
+`bin/studio.sh` also clears both variables itself, so launching it directly —
+or from an IDE/desktop entry — works without the wrapper.
 
 `JAVA_HOME` is set to `<install>/android-studio/jbr` — the aarch64 JBR, not
 Termux's system OpenJDK.
@@ -79,6 +83,44 @@ rm -rf /data/data/com.termux/files/usr/opt/android-studio
 rm -rf ~/Android/Sdk
 rm ~/Desktop/AndroidStudio.desktop
 # Remove JAVA_HOME and PATH additions from ~/.zshrc or ~/.bashrc
+```
+
+## Troubleshooting
+
+### `libc.so: invalid ELF header` (or `error while loading shared libraries`)
+
+Termux exports bionic libraries to every shell:
+
+```bash
+LD_PRELOAD=/data/data/com.termux/files/usr/lib/libtermux-exec-ld-preload.so
+LD_LIBRARY_PATH=/data/data/com.termux/files/usr/lib
+```
+
+Those are Android/bionic objects linked against the bare name `libc.so`. Under
+the glibc loader that name resolves to `$PREFIX/glibc/lib/libc.so`, which is not
+an ELF but a GNU ld **linker script** (plain text). Any glibc process started
+with those variables set therefore fails — even Termux's own binaries:
+
+```bash
+$PREFIX/glibc/bin/ls                                       # libc.so: invalid ELF header
+env -u LD_PRELOAD -u LD_LIBRARY_PATH $PREFIX/glibc/bin/ls  # works
+```
+
+The installer clears both variables in `bin/studio.sh` and `bin/studio-termux`,
+so the IDE is unaffected. Keep them cleared for anything else on the glibc side,
+for example Gradle from a plain Termux shell:
+
+```bash
+env -u LD_PRELOAD -u LD_LIBRARY_PATH ./gradlew assembleDebug
+```
+
+### `Can't connect to X11 window server using ':0'`
+
+Termux:X11 is not running. Open the Termux:X11 app, then:
+
+```bash
+termux-x11 :0 &
+xfce4-session &
 ```
 
 ## License

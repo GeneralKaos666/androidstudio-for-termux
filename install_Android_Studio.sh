@@ -292,6 +292,19 @@ else
 		sed -i 's/amd64/aarch64/g' "${AS_HOME}"/bin/*.sh 2>/dev/null || true
 		sed -i 's/amd64/aarch64/g' "${AS_HOME}/product-info.json" 2>/dev/null || true
 
+		# Termux exports Bionic DSOs through LD_PRELOAD (termux-exec) and
+		# LD_LIBRARY_PATH ($PREFIX/lib). Those objects depend on the name
+		# `libc.so`, which the glibc loader resolves to
+		# $PREFIX/glibc/lib/libc.so — a GNU ld linker script, not an ELF —
+		# and dies with "libc.so: invalid ELF header". Clear both as early
+		# as possible so studio.sh works even when invoked directly instead
+		# of through studio-termux.
+		if ! grep -q 'unset LD_PRELOAD LD_LIBRARY_PATH' "${AS_HOME}/bin/studio.sh" 2>/dev/null; then
+			sed -i '1a\
+\
+unset LD_PRELOAD LD_LIBRARY_PATH' "${AS_HOME}/bin/studio.sh"
+		fi
+
 		# 4b-iv. Re-point every ELF at Termux's glibc runtime
 		echo "🔧 Patching ELF interpreter/RUNPATH to Termux glibc (${GLIBC_LIB})..."
 		patchelf_glibc() {

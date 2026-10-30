@@ -418,8 +418,9 @@ echo "    2. Uncheck 'Android Virtual Device (AVD)' — emulator won't"
 echo "       work on aarch64 Termux; use a physical device instead"
 echo "    3. Ignore warnings about missing Emulator components"
 echo
-echo "  REQUIRED — Add to your project's gradle.properties:"
-echo "    android.aapt2FromMavenOverride=\${ANDROID_HOME}/build-tools/36.1.0/aapt2"
+echo "  REQUIRED: add this to your project's gradle.properties"
+echo "  (match the build-tools version you installed):"
+echo "    android.aapt2FromMavenOverride=${HOME}/Android/Sdk/build-tools/36.1.0/aapt2"
 echo
 echo "  NOTE: the aarch64 JBR is glibc-linked and runs through Termux's"
 echo "        glibc runtime. Keep glibc-runner installed, and run the IDE"

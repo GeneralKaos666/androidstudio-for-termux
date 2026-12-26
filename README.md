@@ -141,9 +141,10 @@ the last screen of output.
 - `amd64` is rewritten to `aarch64` in `bin/*.sh` and `product-info.json`, and the
   x86_64 `bin/studio` ELF is renamed to `studio.do_not_use`.
 - `patchelf` re-points each ELF's interpreter and RUNPATH at `$PREFIX/glibc`.
-- After conversion the installer audits every ELF and fails if an aarch64
-  replacement is still missing (`bin/studio.do_not_use` is the only intentional
-  x86_64 leftover).
+- After conversion the installer audits the converted core runtime (`jbr`,
+  Skiko, the replaced native directories, `fsnotifier`, `restarter`) and fails
+  if any non-aarch64 ELF remains. Optional x86_64-only plugin payloads shipped in
+  the upstream archive (LLDB, llama.cpp, layoutlib, etc.) are left untouched.
 - `studio-termux` sets `DISPLAY`, clears `LD_PRELOAD`/`LD_LIBRARY_PATH`, and calls
   `studio.sh`; `studio.sh` clears the same variables for direct launches.
 

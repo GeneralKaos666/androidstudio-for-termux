@@ -8,8 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 - Replace bundled x86_64 Skiko with checksum-verified aarch64 Skiko for Compose UI
-- Audit converted tree for unexpected non-aarch64 ELF binaries
+- Audit converted core runtime for unexpected non-aarch64 ELF binaries without
+  rejecting bundled x86_64-only plugin payloads
 - Re-run conversion after extracting an updated Android Studio archive
+- Avoid null-byte warnings while scanning files for ELF headers
 
 ## [v2.0.0]
 

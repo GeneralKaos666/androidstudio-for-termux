@@ -399,7 +399,7 @@ unset LD_PRELOAD LD_LIBRARY_PATH' "${AS_HOME}/bin/studio.sh"
 			[ -d "$dir" ] || return 0
 			local f
 			while IFS= read -r -d '' f; do
-				if [ "$(head -c 4 "$f" 2>/dev/null)" = "$(printf '\177ELF')" ]; then
+				if [ "$(od -An -tx1 -N4 "$f" 2>/dev/null | tr -d ' \n')" = "7f454c46" ]; then
 					patchelf_glibc "$f"
 				fi
 			done < <(find "$dir" -type f -print0)
@@ -426,29 +426,39 @@ exec "$(dirname "$0")/studio.sh" "$@"
 WRAPPER
 		chmod +x "${AS_HOME}/bin/studio-termux"
 
-		# 4b-vii. Fail if any unexpected non-aarch64 ELF remains
-		echo "🔎 Auditing converted ELF binaries..."
+		# 4b-vii. Fail if a converted core runtime file is still non-aarch64.
+		# Upstream ships x86_64-only plugin assets (LLDB, llama.cpp,
+		# layoutlib, ...); those are optional and not converted here.
+		echo "🔎 Auditing converted core runtime ELFs..."
 		audit_elfs() {
-			local dir="$1"
-			local f machine
-			local found=0
+			local dir bin f machine found=0
+			local -a dirs=()
+			for dir in "${AS_HOME}/jbr" "${AS_HOME}/lib/jna" \
+				"${AS_HOME}/lib/native" "${AS_HOME}/lib/pty4j" \
+				"${AS_HOME}/lib/skiko-awt-runtime-all"; do
+				[ -d "$dir" ] && dirs+=("$dir")
+			done
 			while IFS= read -r -d '' f; do
-				if [ "$(head -c 4 "$f" 2>/dev/null)" != "$(printf '\177ELF')" ]; then
-					continue
-				fi
+				[ "$(od -An -tx1 -N4 "$f" 2>/dev/null | tr -d ' \n')" = "7f454c46" ] || continue
 				machine=$(od -An -tx1 -j18 -N2 "$f" 2>/dev/null | tr -d ' \n')
 				if [ "$machine" != "b700" ]; then
-					if [ "$f" = "${AS_HOME}/bin/studio.do_not_use" ]; then
-						continue
-					fi
 					echo "  ❌ non-aarch64 ELF: $f (e_machine=${machine})"
 					found=1
 				fi
-			done < <(find "$dir" -type f -print0)
+			done < <(
+				if [ "${#dirs[@]}" -gt 0 ]; then
+					find "${dirs[@]}" -type f -print0
+				fi
+				for bin in "${AS_HOME}/bin/fsnotifier" "${AS_HOME}/bin/restarter"; do
+					if [ -f "$bin" ]; then
+						printf '%s\0' "$bin"
+					fi
+				done
+			)
 			return "$found"
 		}
-		if ! audit_elfs "$AS_HOME"; then
-			echo "❌ Conversion left non-aarch64 ELF binaries — add replacement logic for them."
+		if ! audit_elfs; then
+			echo "❌ Converted core runtime still contains non-aarch64 ELF binaries."
 			exit 1
 		fi
 	fi

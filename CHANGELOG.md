@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Fixed
+- Replace bundled x86_64 Skiko with checksum-verified aarch64 Skiko for Compose UI
+- Audit converted tree for unexpected non-aarch64 ELF binaries
+- Re-run conversion after extracting an updated Android Studio archive
+
 ## [v2.0.0]
 
 ### Added

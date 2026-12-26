@@ -27,7 +27,8 @@ cd androidstudio-for-termux
 ```
 
 The script downloads about 3 GB (Android Studio 1.5 GB, aarch64 JBR 244 MB,
-IntelliJ Community 1.1 GB) and installs to `$PREFIX/opt/android-studio`. Re-running
+IntelliJ Community 1.1 GB, Skiko 12 MB) and installs to
+`$PREFIX/opt/android-studio`. Re-running
 it is safe: an up-to-date install is left alone, and an install that was never
 converted is repaired in place.
 
@@ -76,7 +77,7 @@ env -u LD_PRELOAD -u LD_LIBRARY_PATH ./gradlew assembleDebug
 
 Re-run `./install_Android_Studio.sh`. It detects the latest Android Studio version,
 reuses a cached or installed archive instead of downloading again, and skips the
-conversion when the install is already aarch64.
+conversion only when the installed build is already aarch64-converted.
 
 ## Uninstall
 
@@ -129,6 +130,9 @@ the last screen of output.
   and `lib/pty4j`, because those payloads are x86_64.
 - The aarch64 JBR is fetched from the JetBrains CDN using the version recorded in
   the bundled `jbr/release`.
+- The x86_64 Skiko rendering library needed by Compose UI is replaced with the
+  matching aarch64 build from Maven Central, verified against the checksum in
+  `intellij.libraries.skiko.jar`.
 - The aarch64 natives (`fsnotifier`, `restarter`, `lib/jna`, `lib/native`,
   `lib/pty4j`) come from an IntelliJ Community aarch64 build: the exact companion
   version when JetBrains still publishes it, otherwise the newest published one.
@@ -137,6 +141,9 @@ the last screen of output.
 - `amd64` is rewritten to `aarch64` in `bin/*.sh` and `product-info.json`, and the
   x86_64 `bin/studio` ELF is renamed to `studio.do_not_use`.
 - `patchelf` re-points each ELF's interpreter and RUNPATH at `$PREFIX/glibc`.
+- After conversion the installer audits every ELF and fails if an aarch64
+  replacement is still missing (`bin/studio.do_not_use` is the only intentional
+  x86_64 leftover).
 - `studio-termux` sets `DISPLAY`, clears `LD_PRELOAD`/`LD_LIBRARY_PATH`, and calls
   `studio.sh`; `studio.sh` clears the same variables for direct launches.
 

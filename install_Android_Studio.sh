@@ -32,6 +32,8 @@ AS_HOME="${INSTALL_DIR}/android-studio"
 CACHE_DIR="${HOME}/.cache/androidstudio-installer"
 GLIBC_LIB="${PREFIX}/glibc/lib"
 GLIBC_LOADER="${GLIBC_LIB}/ld-linux-aarch64.so.1"
+SKIKO_DIR="${AS_HOME}/lib/skiko-awt-runtime-all"
+SKIKO_JAR="${AS_HOME}/lib/intellij.libraries.skiko.jar"
 DESKTOP_FILE="${HOME}/Desktop/AndroidStudio.desktop"
 
 mkdir -p "${INSTALL_DIR}" "${CACHE_DIR}" "${HOME}/Desktop"
@@ -145,11 +147,27 @@ elif [ -f "$CACHED_TAR" ]; then
 	echo "📦 Cached Android Studio archive found (${CACHED_TAR}) — reusing, no download needed."
 fi
 
+# The bundled Compose runtime needs the matching aarch64 Skiko library;
+# the Linux x86_64 tarball only ships libskiko-linux-x64.so.
+SKIKO_OK=true
+if [ -d "$SKIKO_DIR" ] || [ -f "$SKIKO_JAR" ]; then
+	SKIKO_OK=false
+	if [ -f "${SKIKO_DIR}/libskiko-linux-arm64.so" ] &&
+		[ ! -e "${SKIKO_DIR}/libskiko-linux-x64.so" ]; then
+		SKIKO_EXPECTED_SHA=$(unzip -p "$SKIKO_JAR" libskiko-linux-arm64.so.sha256 2>/dev/null || true)
+		SKIKO_ACTUAL_SHA=$(sha256sum "${SKIKO_DIR}/libskiko-linux-arm64.so" 2>/dev/null | sed 's/ .*//' || true)
+		if [ -n "$SKIKO_EXPECTED_SHA" ] && [ "$SKIKO_EXPECTED_SHA" = "$SKIKO_ACTUAL_SHA" ]; then
+			SKIKO_OK=true
+		fi
+	fi
+fi
+
 # A "converted" install: aarch64 JBR, x86 launcher disabled, wrapper present
 if [ -f "${AS_HOME}/jbr/release" ] &&
 	grep -q 'OS_ARCH="aarch64"' "${AS_HOME}/jbr/release" 2>/dev/null &&
 	[ ! -f "${AS_HOME}/bin/studio" ] &&
-	[ -f "${AS_HOME}/bin/studio-termux" ]; then
+	[ -f "${AS_HOME}/bin/studio-termux" ] &&
+	[ "$SKIKO_OK" = true ]; then
 	SKIP_CONVERT=true
 fi
 
@@ -194,6 +212,11 @@ else
 			--exclude 'android-studio/lib/jna/*' \
 			--exclude 'android-studio/lib/native/*' \
 			--exclude 'android-studio/lib/pty4j/*'
+
+		# Extraction overwrites launchers, metadata, and Skiko from the
+		# upstream archive, so an update needs conversion even if the
+		# previous build was already converted.
+		SKIP_CONVERT=false
 	fi
 
 	# --- 4b. aarch64 conversion ---
@@ -286,7 +309,47 @@ else
 			fi
 		done
 
-		# 4b-iii. Patch launcher scripts / product metadata
+		# 4b-iii. Replace x86_64 Skiko with the matching aarch64 build.
+		# The Compose UI loads Skiko from lib/skiko-awt-runtime-all and
+		# expects libskiko-linux-arm64.so on aarch64. The x86_64 Android
+		# Studio archive only ships libskiko-linux-x64.so; fetch the same
+		# Skiko version from Maven Central and verify its checksum against
+		# the embedded hash in the IDE's Skiko jar.
+		if [ -d "$SKIKO_DIR" ] || [ -f "$SKIKO_JAR" ]; then
+			if [ ! -f "$SKIKO_JAR" ]; then
+				echo "❌ Skiko runtime present but ${SKIKO_JAR} is missing."
+				exit 1
+			fi
+			SKIKO_VER=$(unzip -p "$SKIKO_JAR" org/jetbrains/skiko/Version.class 2>/dev/null |
+				grep -aoE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+			if [ -z "$SKIKO_VER" ]; then
+				echo "⚠️ Could not read Skiko version — using fallback..."
+				SKIKO_VER="0.150.1"
+			fi
+			SKIKO_EXPECTED_SHA=$(unzip -p "$SKIKO_JAR" libskiko-linux-arm64.so.sha256 2>/dev/null || true)
+			if [ -z "$SKIKO_EXPECTED_SHA" ]; then
+				echo "❌ Could not read aarch64 Skiko checksum from ${SKIKO_JAR}."
+				exit 1
+			fi
+			SKIKO_URL="https://repo1.maven.org/maven2/org/jetbrains/skiko/skiko-awt-runtime-linux-arm64/${SKIKO_VER}/skiko-awt-runtime-linux-arm64-${SKIKO_VER}.jar"
+			SKIKO_ARCHIVE="${CACHE_DIR}/skiko-awt-runtime-linux-arm64-${SKIKO_VER}.jar"
+			echo "📥 Downloading aarch64 Skiko ${SKIKO_VER}..."
+			wget -c "$SKIKO_URL" -O "$SKIKO_ARCHIVE"
+			mkdir -p "$SKIKO_DIR"
+			SKIKO_TMP="${SKIKO_DIR}/.libskiko-linux-arm64.so.tmp"
+			unzip -p "$SKIKO_ARCHIVE" libskiko-linux-arm64.so >"$SKIKO_TMP"
+			SKIKO_ACTUAL_SHA=$(sha256sum "$SKIKO_TMP" | sed 's/ .*//')
+			if [ "$SKIKO_ACTUAL_SHA" != "$SKIKO_EXPECTED_SHA" ]; then
+				rm -f "$SKIKO_TMP"
+				echo "❌ aarch64 Skiko checksum mismatch for ${SKIKO_VER}."
+				exit 1
+			fi
+			mv -f "$SKIKO_TMP" "${SKIKO_DIR}/libskiko-linux-arm64.so"
+			rm -f "${SKIKO_DIR}/libskiko-linux-x64.so"
+			echo "🧩 Installed aarch64 Skiko ${SKIKO_VER}."
+		fi
+
+		# 4b-iv. Patch launcher scripts / product metadata
 		echo "🩹 Patching launcher scripts and metadata for aarch64..."
 		mv "${AS_HOME}/bin/studio" "${AS_HOME}/bin/studio.do_not_use" 2>/dev/null || true
 		sed -i 's/amd64/aarch64/g' "${AS_HOME}"/bin/*.sh 2>/dev/null || true
@@ -305,7 +368,7 @@ else
 unset LD_PRELOAD LD_LIBRARY_PATH' "${AS_HOME}/bin/studio.sh"
 		fi
 
-		# 4b-iv. Re-point every ELF at Termux's glibc runtime
+		# 4b-v. Re-point every ELF at Termux's glibc runtime
 		echo "🔧 Patching ELF interpreter/RUNPATH to Termux glibc (${GLIBC_LIB})..."
 		patchelf_glibc() {
 			local f="$1"
@@ -348,7 +411,7 @@ unset LD_PRELOAD LD_LIBRARY_PATH' "${AS_HOME}/bin/studio.sh"
 		patchelf_glibc "${AS_HOME}/bin/fsnotifier"
 		patchelf_glibc "${AS_HOME}/bin/restarter"
 
-		# 4b-v. Termux:X11 launcher wrapper
+		# 4b-vi. Termux:X11 launcher wrapper
 		cat >"${AS_HOME}/bin/studio-termux" <<'WRAPPER'
 #!/bin/sh
 # Termux-native launcher for the aarch64-converted Android Studio.
@@ -362,6 +425,32 @@ unset LD_LIBRARY_PATH
 exec "$(dirname "$0")/studio.sh" "$@"
 WRAPPER
 		chmod +x "${AS_HOME}/bin/studio-termux"
+
+		# 4b-vii. Fail if any unexpected non-aarch64 ELF remains
+		echo "🔎 Auditing converted ELF binaries..."
+		audit_elfs() {
+			local dir="$1"
+			local f machine
+			local found=0
+			while IFS= read -r -d '' f; do
+				if [ "$(head -c 4 "$f" 2>/dev/null)" != "$(printf '\177ELF')" ]; then
+					continue
+				fi
+				machine=$(od -An -tx1 -j18 -N2 "$f" 2>/dev/null | tr -d ' \n')
+				if [ "$machine" != "b700" ]; then
+					if [ "$f" = "${AS_HOME}/bin/studio.do_not_use" ]; then
+						continue
+					fi
+					echo "  ❌ non-aarch64 ELF: $f (e_machine=${machine})"
+					found=1
+				fi
+			done < <(find "$dir" -type f -print0)
+			return "$found"
+		}
+		if ! audit_elfs "$AS_HOME"; then
+			echo "❌ Conversion left non-aarch64 ELF binaries — add replacement logic for them."
+			exit 1
+		fi
 	fi
 
 	# --- 4c. Environment setup (JAVA_HOME -> aarch64 JBR) ---
